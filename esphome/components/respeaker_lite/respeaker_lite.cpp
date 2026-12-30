@@ -18,32 +18,64 @@ bool initialized = false;
 
 void RespeakerLite::setup() {
   ESP_LOGCONFIG(TAG, "Setting up RespeakerLite...");
-  // Reset device using the reset pin
   this->reset_pin_->setup();
+  this->reset_xmos_();
+}
+
+void RespeakerLite::reset_xmos_() {
+  initialized = false;
+  this->version_read_tries_ = 0;
   this->reset_pin_->digital_write(true);
   delay(1);
   this->reset_pin_->digital_write(false);
   // Wait for XMOS to boot...
-  this->set_timeout(3000, [this]() {
-    if (!this->dfu_get_version_()) {
-      ESP_LOGE(TAG, "Communication with Respeaker Lite failed");
-      this->mark_failed();
-    } else if (this->versions_match_() || !this->firmware_bin_is_valid_()) {
-      initialized = true;
-    } else if (!this->version_safe_to_update_()) {
-      ESP_LOGE(TAG,
-               "XMOS version %u.%u.%u is too old to update safely, its DFU can erase the factory image. "
-               "Flash %u.%u.%u over USB.",
-               this->firmware_version_major_, this->firmware_version_minor_, this->firmware_version_patch_,
-               this->firmware_bin_version_major_, this->firmware_bin_version_minor_, this->firmware_bin_version_patch_);
-      this->mark_failed(LOG_STR("XMOS firmware too old to update safely"));
+  this->set_timeout(XMOS_BOOT_MS, [this]() { this->check_version_(); });
+}
+
+void RespeakerLite::check_version_() {
+  if (!this->dfu_get_version_()) {
+    if (++this->version_read_tries_ < VERSION_READ_TRIES) {
+      this->set_timeout(VERSION_READ_INTERVAL_MS, [this]() { this->check_version_(); });
+    } else if (!this->reset_retried_) {
+      ESP_LOGW(TAG, "XMOS does not respond, resetting it");
+      this->reset_retried_ = true;
+      this->reset_xmos_();
     } else {
-      ESP_LOGW(TAG, "Expected XMOS version: %u.%u.%u; found: %u.%u.%u. Updating...", this->firmware_bin_version_major_,
-               this->firmware_bin_version_minor_, this->firmware_bin_version_patch_, this->firmware_version_major_,
-               this->firmware_version_minor_, this->firmware_version_patch_);
-      this->start_dfu_update();
+      ESP_LOGE(TAG, "Communication with Respeaker Lite failed");
+      this->fail_(UPDATE_READ_VERSION_ERROR, LOG_STR("XMOS does not respond"));
     }
-  });
+  } else if (this->versions_match_() || !this->firmware_bin_is_valid_()) {
+#ifdef USE_RESPEAKER_LITE_STATE_CALLBACK
+    // An update attempt failed, but the chip has the expected version after the reset
+    if (this->update_attempts_ > 0) {
+      this->state_callback_.call(DFU_COMPLETE, 100.0f, UPDATE_OK);
+    }
+#endif
+    this->update_attempts_ = 0;
+    initialized = true;
+  } else if (!this->version_safe_to_update_()) {
+    ESP_LOGE(TAG,
+             "XMOS version %u.%u.%u is too old to update safely, its DFU can erase the factory image. "
+             "Flash %u.%u.%u over USB.",
+             this->firmware_version_major_, this->firmware_version_minor_, this->firmware_version_patch_,
+             this->firmware_bin_version_major_, this->firmware_bin_version_minor_, this->firmware_bin_version_patch_);
+    this->fail_(UPDATE_FAILED, LOG_STR("XMOS firmware too old to update safely"));
+  } else {
+    ESP_LOGW(TAG, "Expected XMOS version: %u.%u.%u; found: %u.%u.%u. Updating...", this->firmware_bin_version_major_,
+             this->firmware_bin_version_minor_, this->firmware_bin_version_patch_, this->firmware_version_major_,
+             this->firmware_version_minor_, this->firmware_version_patch_);
+    this->start_dfu_update();
+  }
+}
+
+void RespeakerLite::fail_(RespeakerLiteUpdaterStatus status, const LogString *reason) {
+#ifdef USE_RESPEAKER_LITE_STATE_CALLBACK
+  // Without an update attempt there is no update to report
+  if (this->update_attempts_ > 0) {
+    this->state_callback_.call(DFU_ERROR, this->bytes_written_ * 100.0f / this->firmware_bin_length_, status);
+  }
+#endif
+  this->mark_failed(reason);
 }
 
 void RespeakerLite::dump_config() {
@@ -66,13 +98,19 @@ void RespeakerLite::loop() {
 
     case UPDATE_COMMUNICATION_ERROR:
     case UPDATE_TIMEOUT:
-    case UPDATE_FAILED:
     case UPDATE_BAD_STATE:
-#ifdef USE_RESPEAKER_LITE_STATE_CALLBACK
-      this->state_callback_.call(DFU_ERROR, this->bytes_written_ * 100.0f / this->firmware_bin_length_,
-                                 this->dfu_update_status_);
-#endif
-      this->mark_failed();
+      if (this->update_attempts_ < DFU_MAX_ATTEMPTS) {
+        ESP_LOGW(TAG, "Update attempt %u of %u failed, resetting XMOS", this->update_attempts_, DFU_MAX_ATTEMPTS);
+        // Only a reset brings the DFU state machine of the chip to idle from each of its states. The version check
+        // then starts the update again at the first block, if the version is still safe to update.
+        this->dfu_update_status_ = UPDATE_OK;
+        this->reset_xmos_();
+        break;
+      }
+      [[fallthrough]];
+    // No retry: the chip answered with another version, and the same image would give it again
+    case UPDATE_FAILED:
+      this->fail_(this->dfu_update_status_, LOG_STR("XMOS update failed"));
       break;
 
     default:
@@ -113,13 +151,16 @@ void RespeakerLite::start_dfu_update() {
   this->state_callback_.call(DFU_START, 0, UPDATE_OK);
 #endif
 
+  this->update_attempts_++;
+  this->bytes_written_ = 0;
   if (!this->dfu_set_alternate_()) {
     ESP_LOGE(TAG, "Set alternate request failed");
     this->dfu_update_status_ = UPDATE_COMMUNICATION_ERROR;
     return;
   }
 
-  this->bytes_written_ = 0;
+  this->dfu_state_ = DFU_INT_DFU_IDLE;
+  this->dfu_status_next_req_delay_ = 0;
   this->last_progress_ = 0;
   this->last_ready_ = millis();
   this->update_start_time_ = millis();
@@ -131,7 +172,10 @@ RespeakerLiteUpdaterStatus RespeakerLite::dfu_update_send_block_() {
   uint8_t dfu_dnload_req[MAX_XFER + 6] = {240, 1, 130,  // resid, cmd_id, payload length,
                                           0, 0};        // additional payload length (set below)
                                                         // followed by payload data with null terminator
-  if (millis() > this->last_ready_ + DFU_TIMEOUT_MS) {
+  // The last ready state is from just before the reboot command, so the reboot counts from there too
+  const uint32_t timeout =
+      this->dfu_update_status_ == UPDATE_VERIFY_NEW_VERSION ? DFU_REBOOT_TIMEOUT_MS : DFU_TIMEOUT_MS;
+  if (millis() - this->last_ready_ > timeout) {
     ESP_LOGE(TAG, "DFU timed out at %" PRIu32 " of %" PRIu32 " bytes, DFU state: %u, status: %u", this->bytes_written_,
              this->firmware_bin_length_, this->dfu_state_, this->dfu_status_);
     return UPDATE_TIMEOUT;
@@ -139,7 +183,7 @@ RespeakerLiteUpdaterStatus RespeakerLite::dfu_update_send_block_() {
   if (this->dfu_state_ == DFU_INT_DFU_ERROR) {
     ESP_LOGE(TAG, "DFU failed at %" PRIu32 " of %" PRIu32 " bytes, DFU status: %u", this->bytes_written_,
              this->firmware_bin_length_, this->dfu_status_);
-    return UPDATE_FAILED;
+    return UPDATE_BAD_STATE;
   }
 
   if (this->bytes_written_ < this->firmware_bin_length_) {
@@ -217,6 +261,7 @@ RespeakerLiteUpdaterStatus RespeakerLite::dfu_update_send_block_() {
 #ifdef USE_RESPEAKER_LITE_STATE_CALLBACK
         this->state_callback_.call(DFU_COMPLETE, 100.0f, UPDATE_OK);
 #endif
+        this->update_attempts_ = 0;
         initialized = true;
         return UPDATE_OK;
 
@@ -338,7 +383,9 @@ bool RespeakerLite::dfu_set_alternate_() {
 }
 
 bool RespeakerLite::dfu_check_if_ready_() {
-  if (millis() >= this->status_last_read_ms_ + this->dfu_status_next_req_delay_) {
+  // One millisecond more than the chip asked for: millis() counts whole milliseconds, and the chip goes to its
+  // error state on an early status request.
+  if (millis() - this->status_last_read_ms_ > this->dfu_status_next_req_delay_) {
     if (!this->dfu_get_status_()) {
       return false;
     }

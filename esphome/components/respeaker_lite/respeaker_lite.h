@@ -9,6 +9,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
 
 namespace esphome {
 namespace respeaker_lite {
@@ -23,6 +24,11 @@ static const uint8_t CONFIGURATION_COMMAND_READ_BIT = 0x80;
 static const uint8_t DFU_COMMAND_READ_BIT = 0x80;
 
 static const uint16_t DFU_TIMEOUT_MS = 4000;
+static const uint16_t DFU_REBOOT_TIMEOUT_MS = 10000;
+static const uint16_t XMOS_BOOT_MS = 3000;
+static const uint8_t VERSION_READ_TRIES = 10;
+static const uint16_t VERSION_READ_INTERVAL_MS = 500;
+static const uint8_t DFU_MAX_ATTEMPTS = 3;
 static const uint16_t MAX_XFER = 128;  // maximum number of bytes we can transfer per block
 
 enum TransportProtocolReturnCode : uint8_t {
@@ -173,6 +179,10 @@ class RespeakerLite : public i2c::I2CDevice, public Component {
   bool dfu_set_alternate_();
   bool dfu_check_if_ready_();
 
+  void reset_xmos_();
+  void check_version_();
+  void fail_(RespeakerLiteUpdaterStatus status, const LogString *reason);
+
   GPIOPin *reset_pin_;
   binary_sensor::BinarySensor *mute_state_{nullptr};
   text_sensor::TextSensor *firmware_version_{nullptr};
@@ -202,6 +212,9 @@ class RespeakerLite : public i2c::I2CDevice, public Component {
   uint32_t status_last_read_ms_{0};
   uint32_t update_start_time_{0};
   RespeakerLiteUpdaterStatus dfu_update_status_{UPDATE_OK};
+  uint8_t version_read_tries_{0};
+  uint8_t update_attempts_{0};
+  bool reset_retried_{false};
 };
 
 }  // namespace respeaker_lite

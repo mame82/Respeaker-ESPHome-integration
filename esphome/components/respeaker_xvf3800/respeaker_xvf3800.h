@@ -30,6 +30,10 @@ static const uint8_t CONFIGURATION_COMMAND_READ_BIT = 0x80;
 static const uint8_t DFU_COMMAND_READ_BIT = 0x80;
 
 static const uint16_t DFU_TIMEOUT_MS = 4000;
+static const uint16_t DFU_REBOOT_TIMEOUT_MS = 10000;
+static const uint16_t XMOS_BOOT_MS = 3000;
+static const uint8_t VERSION_READ_TRIES = 10;
+static const uint16_t VERSION_READ_INTERVAL_MS = 500;
 static const uint16_t MAX_XFER = 128;  // maximum number of bytes we can transfer per block
 
 // Original XVF3800 constants
@@ -319,6 +323,7 @@ class RespeakerXVF3800 : public i2c::I2CDevice, public Component {
   RespeakerXVF3800UpdaterStatus dfu_update_send_block_();
   uint32_t load_buf_(uint8_t *buf, const uint8_t max_len, const uint32_t offset);
   bool firmware_bin_is_valid_() { return this->firmware_bin_ != nullptr && this->firmware_bin_length_; }
+  void check_version_();
   bool version_read_();
   bool versions_match_();
   bool chip_version_at_least_(uint8_t major, uint8_t minor, uint8_t patch);
@@ -357,6 +362,7 @@ class RespeakerXVF3800 : public i2c::I2CDevice, public Component {
   uint32_t status_last_read_ms_{0};
   uint32_t update_start_time_{0};
   RespeakerXVF3800UpdaterStatus dfu_update_status_{UPDATE_OK};
+  uint8_t version_read_tries_{0};
 
   // Child components
   MuteSwitch *mute_switch_{nullptr};

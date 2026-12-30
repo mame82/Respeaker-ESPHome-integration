@@ -21,28 +21,26 @@ static const char *const TAG = "respeaker_xvf3800";
 void RespeakerXVF3800::setup() {
   ESP_LOGCONFIG(TAG, "Setting up RespeakerXVF3800...");
 
-  uint8_t test_data;
-  i2c::ErrorCode err = this->read(&test_data, 1);
-  if (err != i2c::ERROR_OK) {
-    ESP_LOGE(TAG, "Could not communicate with XVF3800 at configured I2C address");
-    this->mark_failed();
-    return;
-  }
-
   // Wait for XMOS to boot...
-  this->set_timeout(3000, [this]() {
-    if (!this->dfu_get_version_()) {
-      ESP_LOGE(TAG, "Communication with Respeaker XVF3800 failed");
-      this->mark_failed();
-    } else if (!this->versions_match_() && this->firmware_bin_is_valid_()) {
-      ESP_LOGW(TAG, "Expected XMOS version: %u.%u.%u; found: %u.%u.%u. Updating...", this->firmware_bin_version_major_,
-               this->firmware_bin_version_minor_, this->firmware_bin_version_patch_, this->firmware_version_major_,
-               this->firmware_version_minor_, this->firmware_version_patch_);
-      this->start_dfu_update();
-    } else {
-      this->apply_audio_tuning_();
+  this->set_timeout(XMOS_BOOT_MS, [this]() { this->check_version_(); });
+}
+
+void RespeakerXVF3800::check_version_() {
+  if (!this->dfu_get_version_()) {
+    if (++this->version_read_tries_ < VERSION_READ_TRIES) {
+      this->set_timeout(VERSION_READ_INTERVAL_MS, [this]() { this->check_version_(); });
+      return;
     }
-  });
+    ESP_LOGE(TAG, "Communication with Respeaker XVF3800 failed");
+    this->mark_failed();
+  } else if (!this->versions_match_() && this->firmware_bin_is_valid_()) {
+    ESP_LOGW(TAG, "Expected XMOS version: %u.%u.%u; found: %u.%u.%u. Updating...", this->firmware_bin_version_major_,
+             this->firmware_bin_version_minor_, this->firmware_bin_version_patch_, this->firmware_version_major_,
+             this->firmware_version_minor_, this->firmware_version_patch_);
+    this->start_dfu_update();
+  } else {
+    this->apply_audio_tuning_();
+  }
 }
 
 void RespeakerXVF3800::dump_config() {
@@ -133,7 +131,10 @@ RespeakerXVF3800UpdaterStatus RespeakerXVF3800::dfu_update_send_block_() {
   uint8_t dfu_dnload_req[MAX_XFER + 6] = {240, 1, 130,  // resid, cmd_id, payload length,
                                           0, 0};        // additional payload length (set below)
                                                         // followed by payload data with null terminator
-  if (millis() > this->last_ready_ + DFU_TIMEOUT_MS) {
+  // The last ready state is from just before the reboot command, so the reboot counts from there too
+  const uint32_t timeout =
+      this->dfu_update_status_ == UPDATE_VERIFY_NEW_VERSION ? DFU_REBOOT_TIMEOUT_MS : DFU_TIMEOUT_MS;
+  if (millis() - this->last_ready_ > timeout) {
     ESP_LOGE(TAG, "DFU timed out");
     return UPDATE_TIMEOUT;
   }
@@ -344,7 +345,9 @@ bool RespeakerXVF3800::dfu_set_alternate_() {
 }
 
 bool RespeakerXVF3800::dfu_check_if_ready_() {
-  if (millis() >= this->status_last_read_ms_ + this->dfu_status_next_req_delay_) {
+  // One millisecond more than the chip asked for: millis() counts whole milliseconds, and the chip goes to its
+  // error state on an early status request.
+  if (millis() - this->status_last_read_ms_ > this->dfu_status_next_req_delay_) {
     if (!this->dfu_get_status_()) {
       return false;
     }

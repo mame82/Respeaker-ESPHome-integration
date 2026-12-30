@@ -389,6 +389,9 @@ If the value is `Update failed`, restart the device. The component then tries
 the update again. If the value stays `Update failed`, or if the value is
 `No response`, flash the DSP firmware over USB.
 
+If the log also shows `SCL is held LOW`, read [Troubleshooting](#troubleshooting)
+before you flash.
+
 ### Flash the DSP firmware again
 
 Seeed has two I2S builds with the same version number. The device needs the
@@ -675,6 +678,16 @@ needs about two seconds to boot. The component waits for this.
 
 **The DSP Status sensor does not show `OK`.** Read
 [Check the DSP status](#check-the-dsp-status).
+
+**The log shows `Recovery failed: SCL is held LOW on the bus`.** A part or a
+short circuit holds the I2C clock line low. The ESP32 cannot control the DSP or
+the codec. A DSP firmware flash does not repair a short circuit.
+
+1. Disconnect all power, including the two USB cables. Wait one minute.
+2. Examine the solder joints near the XIAO. Look for solder bridges.
+3. Measure the resistance between SCL (XIAO pin D5, GPIO6) and GND. A value near
+   0 ohms shows a short circuit.
+4. Connect the power again. Read the log.
 
 **There is no audio.** Check that the `aic3104` codec is at address 0x18 in the
 I2C scan. Check that the media player volume is not zero.

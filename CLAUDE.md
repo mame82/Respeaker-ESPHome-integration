@@ -116,6 +116,9 @@ incubator packages replace the rest:
   `core/controls.yaml`; only the one-press action (`button_action`) differs.
 - `incubator/call-speaker.yaml` — the speaker of the app's speech. Include it after the hardware package: the resampler
   copies its channel count from the mixer input, and that exists only after the mixer is validated.
+  It also puts the `loopback` speaker between the mixer and the I2S speaker, so that a reply that says "stop" does not
+  end itself (`playback_rejection`). `loopback` comes from the Voice Incubator repository until ESPHome has it
+  (esphome/esphome#24359).
 - `incubator/xvf3800.yaml` replaces `xvf3800/voice-assistant.yaml` and `xvf3800/timers-alarm.yaml`.
 - Speaker colors: the app sends the recognized speaker's color, and `voice.yaml` keeps it in `speaker_rgb`. Thinking
   and replying show in it. `incubator/lite.yaml` and `incubator/xvf3800.yaml` extend those scripts of the device
@@ -174,6 +177,11 @@ The component exposes three things over I2C:
 `RespeakerLite::setup()` resets the XMOS board, waits 3 seconds, reads the version, and starts a DFU transfer if the
 version does not match the compiled-in binary. `can_proceed()` blocks the rest of ESPHome setup until the version matches.
 The transfer runs in `loop()` as a state machine over `RespeakerLiteUpdaterStatus`.
+
+The component reads the version up to 10 times, resets the chip once, and reads up to 10 times again before it fails.
+A failed transfer resets the chip and starts again at the version check, for 3 attempts at most. So the
+`auto_update_min_version` guard applies to each attempt. If the chip answers with another version after the update, the
+component does not try again. This is a port of esphome/home-assistant-voice-pe#684.
 
 The firmware binary is embedded into the ESP32 image at compile time. `__init__.py` downloads the URL, checks the MD5,
 and emits the bytes as a PROGMEM array. To change the firmware you must update the `url`, the `version`, and the `md5`
@@ -287,6 +295,9 @@ or the component fails; on a mismatch `setup()` starts the update itself (`start
 `No response`). The triggers compile only when `USE_RESPEAKER_XVF3800_STATE_CALLBACK` is defined. To change the
 firmware, update the binary, the `version`, and the `md5` together. Then read the four output level registers again and
 update the levels in `AIC3104::apply_output_gain_()`.
+
+The component reads the version up to 10 times before it fails. It does not repeat a failed transfer, because that needs
+a hardware reset of the chip and no reset pin is configured.
 
 The version check cannot see the I2S role. Seeed ships `i2s_master_v1.0.9_48k` and `i2s_slave_v1.0.9_16k`, and
 both report 1.0.9. A chip with a slave build of the embedded version is never updated. Nothing drives the I2S
