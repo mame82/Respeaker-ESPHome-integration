@@ -4,14 +4,19 @@ from esphome.components import micro_wake_word, microphone, sensor, text_sensor
 from esphome.const import CONF_ID, CONF_MICROPHONE
 
 CODEOWNERS = ["@formatBCE"]
-DEPENDENCIES = ["microphone"]
+DEPENDENCIES = ["microphone", "micro_wake_word"]
 
 CONF_MICRO_WAKE_WORD = "micro_wake_word"
 CONF_COMMS_LEVEL = "comms_level"
 CONF_ASR_LEVEL = "asr_level"
 CONF_WAKE_SCORE = "wake_score"
+CONF_WAKE_LAST_SCORE = "wake_last_score"
+CONF_WAKE_RATIO = "wake_ratio"
+CONF_WAKE_PEAK = "wake_peak"
 CONF_WAKE_CUTOFF = "wake_cutoff"
 CONF_WAKE_MODEL = "wake_model"
+CONF_TRIGGER_COUNT = "trigger_count"
+CONF_LAST_TRIGGER = "last_trigger"
 
 xvf_debug_ns = cg.esphome_ns.namespace("xvf_debug")
 XvfDebug = xvf_debug_ns.class_("XvfDebug", cg.PollingComponent)
@@ -48,6 +53,27 @@ CONFIG_SCHEMA = cv.Schema(
             state_class="measurement",
             entity_category="diagnostic",
         ),
+        cv.Optional(CONF_WAKE_LAST_SCORE): sensor.sensor_schema(
+            DebugSensor,
+            icon="mdi:gauge",
+            accuracy_decimals=3,
+            state_class="measurement",
+            entity_category="diagnostic",
+        ),
+        cv.Optional(CONF_WAKE_RATIO): sensor.sensor_schema(
+            DebugSensor,
+            icon="mdi:gauge-full",
+            accuracy_decimals=2,
+            state_class="measurement",
+            entity_category="diagnostic",
+        ),
+        cv.Optional(CONF_WAKE_PEAK): sensor.sensor_schema(
+            DebugSensor,
+            icon="mdi:gauge-full",
+            accuracy_decimals=2,
+            state_class="measurement",
+            entity_category="diagnostic",
+        ),
         cv.Optional(CONF_WAKE_CUTOFF): sensor.sensor_schema(
             DebugSensor,
             icon="mdi:gauge-low",
@@ -57,6 +83,18 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_WAKE_MODEL): text_sensor.text_sensor_schema(
             DebugTextSensor,
             icon="mdi:account-voice",
+            entity_category="diagnostic",
+        ),
+        cv.Optional(CONF_TRIGGER_COUNT): sensor.sensor_schema(
+            DebugSensor,
+            icon="mdi:counter",
+            accuracy_decimals=0,
+            state_class="measurement",
+            entity_category="diagnostic",
+        ),
+        cv.Optional(CONF_LAST_TRIGGER): text_sensor.text_sensor_schema(
+            DebugTextSensor,
+            icon="mdi:flash-alert",
             entity_category="diagnostic",
         ),
     }
@@ -84,9 +122,19 @@ async def to_code(config):
     )
     await _sensor_to_code(var, config, CONF_ASR_LEVEL, "set_asr_level_sensor")
     await _sensor_to_code(var, config, CONF_WAKE_SCORE, "set_wake_score_sensor")
+    await _sensor_to_code(
+        var, config, CONF_WAKE_LAST_SCORE, "set_wake_last_score_sensor"
+    )
+    await _sensor_to_code(var, config, CONF_WAKE_RATIO, "set_wake_ratio_sensor")
+    await _sensor_to_code(var, config, CONF_WAKE_PEAK, "set_wake_peak_sensor")
     await _sensor_to_code(var, config, CONF_WAKE_CUTOFF, "set_wake_cutoff_sensor")
+    await _sensor_to_code(var, config, CONF_TRIGGER_COUNT, "set_trigger_count_sensor")
 
     if conf := config.get(CONF_WAKE_MODEL):
         ts = cg.new_Pvariable(conf[CONF_ID])
         await text_sensor.register_text_sensor(ts, conf)
         cg.add(var.set_wake_model_sensor(ts))
+    if conf := config.get(CONF_LAST_TRIGGER):
+        ts = cg.new_Pvariable(conf[CONF_ID])
+        await text_sensor.register_text_sensor(ts, conf)
+        cg.add(var.set_last_trigger_sensor(ts))

@@ -71,11 +71,12 @@ class StreamingModel {
   uint8_t get_probability_cutoff() const { return this->probability_cutoff_; }
   void set_probability_cutoff(uint8_t probability_cutoff) { this->probability_cutoff_ = probability_cutoff; }
 
-  // Debug accessors (XVF3800 debug fork): last raw probability and the mean over
-  // the sliding window, both quantized 0-255. Written by the inference task,
-  // read by the main loop. 0 while the model is disabled.
+  // Debug accessors (XVF3800 debug fork): last raw probability, the mean and
+  // the maximum over the sliding window, all quantized 0-255. Written by the
+  // inference task, read by the main loop. 0 while the model is disabled.
   uint8_t get_last_probability() const { return this->last_probability_.load(std::memory_order_relaxed); }
   uint8_t get_average_probability() const { return this->average_probability_.load(std::memory_order_relaxed); }
+  uint8_t get_max_probability() const { return this->max_probability_.load(std::memory_order_relaxed); }
 
  protected:
   /// @brief Allocates tensor and variable arenas and sets up the model interpreter
@@ -106,6 +107,7 @@ class StreamingModel {
   std::vector<uint8_t> recent_streaming_probabilities_;
   std::atomic<uint8_t> last_probability_{0};
   std::atomic<uint8_t> average_probability_{0};
+  std::atomic<uint8_t> max_probability_{0};
 
   const uint8_t *model_start_{nullptr};
 #ifdef USE_MICRO_WAKE_WORD_INTERNAL_RAM

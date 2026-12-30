@@ -93,6 +93,11 @@ micro_wake_word:
   vad:
     probability_cutoff: 0.05
   on_wake_word_detected:
+    # Device hook, empty here. The debug package extends it to snapshot the
+    # score/levels of every detection, including muted/ignored ones.
+    - script.execute:
+        id: wake_word_detected_hook
+        wake_word: !lambda return wake_word;
     # If the wake word is detected when the device is muted (Possible with the software mute switch): Do nothing
     - if:
         condition:
@@ -356,6 +361,13 @@ script:
   # A device package adds actions with "- id: !extend wake_word_start_hook".
   # The XVF3800 locks its beam to the speaker direction.
   - id: wake_word_start_hook
+    then: []
+
+  # Runs on every wake-word detection, before mute/timer handling. Empty here;
+  # the debug package extends it to record the current debug snapshot.
+  - id: wake_word_detected_hook
+    parameters:
+      wake_word: string
     then: []
 
   # Sets the wake word cutoffs. When Home Assistant verifies the wake word,

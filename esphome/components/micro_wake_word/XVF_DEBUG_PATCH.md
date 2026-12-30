@@ -7,10 +7,10 @@ component.
 
 Changes relative to ESPHome 2026.12.3:
 
-* `streaming_model.h`: adds `get_last_probability()` and
-  `get_average_probability()` public getters and two `std::atomic<uint8_t>`
-  members (`last_probability_`, `average_probability_`).
-* `streaming_model.cpp`: updates both atomics when a new probability is
+* `streaming_model.h`: adds `get_last_probability()`, `get_average_probability()`
+  and `get_max_probability()` public getters and three `std::atomic<uint8_t>`
+  members (`last_probability_`, `average_probability_`, `max_probability_`).
+* `streaming_model.cpp`: updates those atomics when a new probability is
   written in `perform_streaming_inference()`, clears them when a model is
   disabled/unloaded or its probabilities are reset.
 

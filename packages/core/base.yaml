@@ -15,6 +15,7 @@
 # The core supplies one hook for the device packages. The core runs it, and it
 # is empty until a device extends it with "- id: !extend <hook>":
 #   script      wake_word_start_hook             (after a wake word started the voice assistant)
+#   script      wake_word_detected_hook          (on every wake-word detection, before mute/timer handling)
 #
 # The ReSpeaker Lite, Respeaker XVF3800, and Koala devices of this repository use these packages.
 # =============================================================================

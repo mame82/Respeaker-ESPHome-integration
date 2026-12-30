@@ -829,9 +829,12 @@ script:
       - delay: 2s
       - lambda: |-
           id(volume_display_active) = false;
-          // Turn off LEDs - any active effect will take over on next interval tick
-          uint32_t colors[12] = {0};
-          id(respeaker).set_led_ring(colors);
+          // Don't blank the ring while the debug overlay owns it; the overlay
+          // repaints at the next 50 ms tick anyway.
+          if (!id(debug_overlay_active)) {
+            uint32_t colors[12] = {0};
+            id(respeaker).set_led_ring(colors);
+          }
 
   # Script executed when the timer is ringing, to control the LEDs
   - id: control_leds_timer_ringing

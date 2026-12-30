@@ -5,9 +5,11 @@
 #   - 10 Hz (configurable) levels in dBFS for both DSP output channels:
 #       * channel 0 (left)  = comms output, STT by default
 #       * channel 1 (right) = ASR output, micro_wake_word by default
-#   - live sliding-window probability and active cutoff of the enabled
-#     wake-word model (needs the vendored micro_wake_word override in this
-#     fork, see esphome/components/micro_wake_word/streaming_model.h)
+#   - live sliding-window probability (mean, last, window max), cutoff and
+#     score/cutoff ratio of the enabled wake-word model (needs the vendored
+#     micro_wake_word override in this fork, see
+#     esphome/components/micro_wake_word/streaming_model.h), plus a latched
+#     peak ratio and a trigger snapshot per detection
 #   - LED ring overlay: white bars + threshold/cutoff marker in amber/red
 #
 # Include this package after the base package in the device configuration and
@@ -30,10 +32,20 @@ xvf_debug:
     name: "Debug wake word ASR level"
   wake_score:
     name: "Debug wake word score"
+  wake_last_score:
+    name: "Debug wake word last score"
+  wake_ratio:
+    name: "Debug wake word ratio"
+  wake_peak:
+    name: "Debug wake word peak ratio"
   wake_cutoff:
     name: "Debug wake word cutoff"
   wake_model:
     name: "Debug wake word model"
+  trigger_count:
+    name: "Debug wake word trigger count"
+  last_trigger:
+    name: "Debug wake word last trigger"
 
 switch:
   - platform: template
@@ -82,6 +94,16 @@ number:
     entity_category: config
 
 script:
+  # Snapshot every wake-word detection while the debug switch is on (hook in
+  # packages/core/voice-assistant.yaml). Records score/cutoff/ratio and both
+  # channel levels at the detection instant.
+  - id: !extend wake_word_detected_hook
+    then:
+      - lambda: |-
+          if (id(debug_mode).state) {
+            id(xvf_debug_tap).record_trigger(wake_word);
+          }
+
   # Extends the stub in leds.yaml. Runs at the 50 ms LED animation tick while
   # the debug switch is on. set_led_ring() drops unchanged frames, so the bus
   # only sees the bars when an LED actually changes.

@@ -211,6 +211,7 @@ void StreamingModel::unload_model() {
   this->unprocessed_probability_status_ = false;
   this->last_probability_.store(0, std::memory_order_relaxed);
   this->average_probability_.store(0, std::memory_order_relaxed);
+  this->max_probability_.store(0, std::memory_order_relaxed);
 #ifdef USE_MICRO_WAKE_WORD_INTERNAL_RAM
   this->model_copy_.reset();
 #endif
@@ -241,6 +242,7 @@ bool StreamingModel::perform_streaming_inference(const int8_t features[PREPROCES
   if (!this->enabled_) {
     this->last_probability_.store(0, std::memory_order_relaxed);
     this->average_probability_.store(0, std::memory_order_relaxed);
+    this->max_probability_.store(0, std::memory_order_relaxed);
   }
 
   if (this->enabled_ && !this->loaded_) {
@@ -283,11 +285,14 @@ bool StreamingModel::perform_streaming_inference(const int8_t features[PREPROCES
       this->recent_streaming_probabilities_[this->last_n_index_] = probability;  // probability;
       this->last_probability_.store(probability, std::memory_order_relaxed);
       uint32_t probability_sum = 0;
+      uint8_t probability_max = 0;
       for (auto &prob : this->recent_streaming_probabilities_) {
         probability_sum += prob;
+        probability_max = std::max(probability_max, prob);
       }
       this->average_probability_.store(static_cast<uint8_t>(probability_sum / this->sliding_window_size_),
                                        std::memory_order_relaxed);
+      this->max_probability_.store(probability_max, std::memory_order_relaxed);
       this->unprocessed_probability_status_ = true;
     }
     if (this->recent_streaming_probabilities_[this->last_n_index_] < this->probability_cutoff_) {
@@ -305,6 +310,7 @@ void StreamingModel::reset_probabilities() {
   }
   this->last_probability_.store(0, std::memory_order_relaxed);
   this->average_probability_.store(0, std::memory_order_relaxed);
+  this->max_probability_.store(0, std::memory_order_relaxed);
   this->ignore_windows_ = -MIN_SLICES_BEFORE_DETECTION;
 }
 
