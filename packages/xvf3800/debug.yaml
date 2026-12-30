@@ -1,0 +1,152 @@
+# =============================================================================
+# Respeaker XVF3800 satellite — wake word / audio debug package (prototype)
+#
+# Opt-in diagnostic mode for false wake-word triggers:
+#   - 10 Hz (configurable) levels in dBFS for both DSP output channels:
+#       * channel 0 (left)  = comms output, STT by default
+#       * channel 1 (right) = ASR output, micro_wake_word by default
+#   - live sliding-window probability and active cutoff of the enabled
+#     wake-word model (needs the vendored micro_wake_word override in this
+#     fork, see esphome/components/micro_wake_word/streaming_model.h)
+#   - LED ring overlay: white bars + threshold/cutoff marker in amber/red
+#
+# Include this package after the base package in the device configuration and
+# point external_components at this fork (see readme/xvf3800/debug-mode.md).
+# The normal LED animations stay in charge while the "Wake word debug" switch
+# is off; turning it off repaints the current normal LED state.
+# =============================================================================
+
+substitutions:
+  debug_update_interval: 100ms
+
+xvf_debug:
+  id: xvf_debug_tap
+  microphone: i2s_mics
+  micro_wake_word: mww
+  update_interval: ${debug_update_interval}
+  comms_level:
+    name: "Debug STT comms level"
+  asr_level:
+    name: "Debug wake word ASR level"
+  wake_score:
+    name: "Debug wake word score"
+  wake_cutoff:
+    name: "Debug wake word cutoff"
+  wake_model:
+    name: "Debug wake word model"
+
+switch:
+  - platform: template
+    id: debug_mode
+    name: "Wake word debug"
+    icon: "mdi:bug-play"
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    entity_category: diagnostic
+    on_turn_on:
+      - lambda: |-
+          id(xvf_debug_tap).set_enabled(true);
+          id(debug_overlay_active) = true;
+    on_turn_off:
+      - lambda: |-
+          id(xvf_debug_tap).set_enabled(false);
+          id(debug_overlay_active) = false;
+          id(led_force_update) = true;
+      - script.execute: control_leds
+
+select:
+  - platform: template
+    id: debug_led_mode
+    name: "Debug LED mode"
+    icon: "mdi:led-strip-variant"
+    optimistic: true
+    restore_value: true
+    initial_option: "Levels"
+    entity_category: config
+    options:
+      - "Levels"
+      - "Wake score"
+
+number:
+  - platform: template
+    id: debug_level_threshold
+    name: "Debug level marker"
+    icon: "mdi:ruler"
+    optimistic: true
+    restore_value: yes
+    initial_value: -30.0
+    min_value: -60.0
+    max_value: -6.0
+    step: 1
+    unit_of_measurement: dBFS
+    entity_category: config
+
+script:
+  # Extends the stub in leds.yaml. Runs at the 50 ms LED animation tick while
+  # the debug switch is on. set_led_ring() drops unchanged frames, so the bus
+  # only sees the bars when an LED actually changes.
+  - id: !extend update_debug_effect
+    then:
+      - lambda: |-
+          constexpr int NUM_LEDS = 12;
+          constexpr float MIN_DB = -60.0f;
+          constexpr float MAX_DB = 0.0f;
+          uint32_t colors[NUM_LEDS] = {0};
+
+          const float brightness = std::max(id(user_led_ring_brightness), 0.5f);
+          const uint8_t white = (uint8_t)(255.0f * brightness);
+          const uint8_t amber = (uint8_t)(160.0f * brightness);
+          const uint8_t red = (uint8_t)(255.0f * brightness);
+          auto pack = [](uint8_t r, uint8_t g, uint8_t b) -> uint32_t {
+            return ((uint32_t) r << 16) | ((uint32_t) g << 8) | (uint32_t) b;
+          };
+          const uint32_t white_color = pack(white, white, white);
+
+          const StringRef mode = id(debug_led_mode).current_option();
+          if (mode == "Wake score") {
+            // One 12-LED bar for the live wake-word score; the active cutoff is
+            // the red marker. Crosses when the score bar reaches/passes it.
+            const float score = id(xvf_debug_tap).get_wake_score();
+            const float cutoff = id(xvf_debug_tap).get_wake_cutoff();
+            int lit = (int) ceilf(score * NUM_LEDS);
+            if (lit < 0) lit = 0;
+            if (lit > NUM_LEDS) lit = NUM_LEDS;
+            for (int i = 0; i < lit; i++) {
+              colors[i] = white_color;
+            }
+            if (cutoff > 0.0f) {
+              int marker = (int) floorf(cutoff * NUM_LEDS);
+              if (marker < 0) marker = 0;
+              if (marker >= NUM_LEDS) marker = NUM_LEDS - 1;
+              colors[marker] = pack(red, 0, 0);
+            }
+          } else {
+            // Two 6-LED halves: 0..5 = wake-word/ASR (channel 1), 6..11 =
+            // STT/comms (channel 0). White bar from the smoothed dBFS level; the
+            // amber LED marks the threshold and turns red while the level is
+            // at or above it.
+            const float levels[2] = {id(xvf_debug_tap).get_asr_level_dbfs(),
+                                     id(xvf_debug_tap).get_comms_level_dbfs()};
+            const float threshold = id(debug_level_threshold).state;
+            float threshold_norm = (threshold - MIN_DB) / (MAX_DB - MIN_DB);
+            if (threshold_norm < 0.0f) threshold_norm = 0.0f;
+            if (threshold_norm > 1.0f) threshold_norm = 1.0f;
+            int marker = (int) floorf(threshold_norm * 6.0f);
+            if (marker > 5) marker = 5;
+            for (int half = 0; half < 2; half++) {
+              const int base = half * 6;
+              float norm = (levels[half] - MIN_DB) / (MAX_DB - MIN_DB);
+              if (norm < 0.0f) norm = 0.0f;
+              if (norm > 1.0f) norm = 1.0f;
+              int lit = (int) ceilf(norm * 6.0f);
+              for (int i = 0; i < lit && i < 6; i++) {
+                colors[base + i] = white_color;
+              }
+              if (levels[half] >= threshold) {
+                colors[base + marker] = pack(red, 0, 0);
+              } else {
+                colors[base + marker] = pack(red, amber, 0);
+              }
+            }
+          }
+          id(respeaker).set_led_ring(colors);

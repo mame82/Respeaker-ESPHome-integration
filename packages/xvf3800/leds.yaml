@@ -89,12 +89,25 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
+  # Opt-in debug overlay. Only packages/xvf3800/debug.yaml sets this true and
+  # extends update_debug_effect; without that package it stays false and the
+  # stub script does nothing.
+  - id: debug_overlay_active
+    type: bool
+    restore_value: no
+    initial_value: 'false'
 
 interval:
   - interval: 50ms
     id: led_animation_interval
     then:
       - lambda: |-
+          // The debug overlay owns the ring while it is on, except during the
+          // factory reset hold (that warning must never be hidden).
+          if (id(debug_overlay_active) && id(factory_reset_phase) == 0) {
+            id(update_debug_effect).execute();
+            return;
+          }
           if (id(volume_display_active)) {
             id(update_volume_display_effect).execute();
             return;
@@ -156,6 +169,12 @@ script:
           } else {
             id(last_led_update_time) = millis(); // Reset timer for smooth animation start
           }
+
+  # Overlay stub. packages/xvf3800/debug.yaml extends it with the real debug
+  # rendering; without that package it stays empty.
+  - id: update_debug_effect
+    mode: single
+    then: []
 
   # Steady ring. This is what the "LED Ring" light shows when Home Assistant
   # selects no effect. The C++ driver drops an unchanged frame, so a steady
