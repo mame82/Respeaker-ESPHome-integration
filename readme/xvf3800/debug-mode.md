@@ -58,12 +58,12 @@ substitutions:
   name: respeaker-xvf3800
   friendly_name: reSpeaker XVF3800
   respeaker_lite_ref: 2026.12.6
-  debug_components_url: https://github.com/<your-fork>/Respeaker-ESPHome-integration
+  debug_components_url: https://github.com/mame82/Respeaker-ESPHome-integration
   debug_components_ref: feature/xvf3800-debug-mode
 
 packages:
   respeaker:
-    url: https://github.com/<your-fork>/Respeaker-ESPHome-integration
+    url: https://github.com/mame82/Respeaker-ESPHome-integration
     ref: ${debug_components_ref}
     refresh: 1d
     files:
