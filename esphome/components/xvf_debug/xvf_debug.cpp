@@ -11,7 +11,6 @@ namespace xvf_debug {
 static const char *const TAG = "xvf_debug";
 
 static constexpr float MIN_DBFS = -120.0f;
-static constexpr float FULL_SCALE_32 = 2147483648.0f;
 // One-pole smoothing per ~16 ms chunk (the decimator emits 16 kHz, the I2S
 // source reads 16 ms chunks). ~0.35 gives a ~60 ms time constant.
 static constexpr float LEVEL_ALPHA = 0.35f;
@@ -55,29 +54,44 @@ void XvfDebug::process_audio_(const microphone::AudioCapture &capture) {
   }
 
   const audio::AudioStreamInfo &info = capture.stream_info;
-  if (info.get_bits_per_sample() != 32 || info.get_channels() < 2) {
+  const uint8_t bits = info.get_bits_per_sample();
+  if ((bits != 16 && bits != 32) || info.get_channels() < 2) {
     return;
   }
 
   const size_t channels = info.get_channels();
-  const size_t frame_count = capture.data.size() / info.frames_to_bytes(1);
+  const size_t sample_bytes = bits / 8;
+  const size_t frame_bytes = info.frames_to_bytes(1);
+  const size_t frame_count = frame_bytes > 0 ? capture.data.size() / frame_bytes : 0;
   if (frame_count == 0) {
     return;
   }
 
-  // Decimator output: 32-bit stereo frames, channel 0 = left (STT/comms by
-  // default), channel 1 = right (ASR/wake word by default).
+  // Decimator output: 16-bit stereo 16 kHz (the MicrophoneSource converts the
+  // 32-bit I2S source to 16-bit). Also accept 32-bit input. Channel 0 = left
+  // (STT/comms by default), channel 1 = right (ASR/wake word by default).
   const uint8_t *raw = capture.data.data();
   float sum_left = 0.0f;
   float sum_right = 0.0f;
   for (size_t i = 0; i < frame_count; ++i) {
-    const uint8_t *frame = raw + i * channels * sizeof(int32_t);
-    int32_t left;
-    int32_t right;
-    std::memcpy(&left, frame, sizeof(left));
-    std::memcpy(&right, frame + sizeof(int32_t), sizeof(right));
-    const float left_f = static_cast<float>(left) / FULL_SCALE_32;
-    const float right_f = static_cast<float>(right) / FULL_SCALE_32;
+    const uint8_t *frame = raw + i * frame_bytes;
+    float left_f;
+    float right_f;
+    if (bits == 16) {
+      int16_t left;
+      int16_t right;
+      std::memcpy(&left, frame, sizeof(left));
+      std::memcpy(&right, frame + sizeof(left), sizeof(right));
+      left_f = static_cast<float>(left) / 32768.0f;
+      right_f = static_cast<float>(right) / 32768.0f;
+    } else {
+      int32_t left;
+      int32_t right;
+      std::memcpy(&left, frame, sizeof(left));
+      std::memcpy(&right, frame + sizeof(left), sizeof(right));
+      left_f = static_cast<float>(left) / 2147483648.0f;
+      right_f = static_cast<float>(right) / 2147483648.0f;
+    }
     sum_left += left_f * left_f;
     sum_right += right_f * right_f;
   }
