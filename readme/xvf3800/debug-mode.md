@@ -2,9 +2,9 @@
 
 This branch adds an opt-in diagnostic mode for false wake-word triggers on the
 reSpeaker XVF3800 satellite: `packages/xvf3800/debug.yaml` plus the `xvf_debug`
-component and a vendored `micro_wake_word` override with a live probability
-getter. It is based on upstream `2026.12.6` and is merged with upstream `main`
-(stand 2026-12-30).
+component and a vendored `micro_wake_word` override with live probability
+getters (last, sliding-window mean and maximum). It is based on upstream
+`2026.12.6` and merged with upstream `main` (stand 2026-12-30).
 
 Repository: <https://github.com/mame82/Respeaker-ESPHome-integration>
 Branch: `feature/xvf3800-debug-mode`
@@ -27,29 +27,43 @@ configuration. The entity IDs use the device's normal name prefix (for example
 | `number.*_debug_level_marker` | number, config | Threshold marker in dBFS for `Levels`; default `-30`, range `-60..-6`, step 1. |
 | `sensor.*_debug_stt_comms_level` | sensor, dBFS | Smoothed RMS of I2S channel 0 (left): DSP comms output, STT by default. |
 | `sensor.*_debug_wake_word_asr_level` | sensor, dBFS | Smoothed RMS of I2S channel 1 (right): DSP ASR output, `micro_wake_word` by default. |
-| `sensor.*_debug_wake_word_score` | sensor, 0..1 | Sliding-window mean probability of the active (enabled, non-internal) wake-word model. |
+| `sensor.*_debug_wake_word_score` | sensor, 0..1 | Sliding-window mean probability of the scored (enabled, non-internal) wake-word model. |
+| `sensor.*_debug_wake_word_last_score` | sensor, 0..1 | Last raw probability of that model. |
+| `sensor.*_debug_wake_word_ratio` | sensor, ratio | Mean probability divided by the active cutoff (`1.0` = threshold, `0` when no model). |
+| `sensor.*_debug_wake_word_peak_ratio` | sensor, ratio | Highest ratio seen since the debug switch was turned on (latched). |
 | `sensor.*_debug_wake_word_cutoff` | sensor, 0..1 | Live cutoff of that model; published when it changes. |
-| `text_sensor.*_debug_wake_word_model` | text sensor | Friendly name of the scored model (e.g. `Kenobi`, `Hey Edith`, `None`). |
+| `text_sensor.*_debug_wake_word_model` | text sensor | Friendly name of the scored model (e.g. `Kenobi`, `Hey Edith`, `None`, `Off`). |
+| `sensor.*_debug_wake_word_trigger_count` | sensor, count | Wake-word detections recorded while the debug switch was on (reset on enable). |
+| `text_sensor.*_debug_wake_word_last_trigger` | text sensor | Snapshot of the last detection, e.g. `#1 Kenobi score=0.912 cutoff=0.969 ratio=0.94 comms=-41.2 asr=-45.0 t=1234s`. |
 
-The sensor values are **not** written to Home Assistant while the debug switch
-is off. The component also skips the audio math while it is off (it does not
-inspect the PCM stream or send state updates). After switching off, the sensors
-keep their last values until the next time the switch is turned on.
+While the debug switch is off, the component skips the audio math and does not
+send periodic updates. Turning the switch **off** publishes neutral values once
+(levels `-120 dBFS`, scores/ratios/cutoff `0`, model `Off`); the last trigger
+snapshot remains visible for review. Turning the switch **on** resets the
+levels, scores, peak ratio, trigger count and trigger snapshot and publishes a
+fresh baseline. Values that do not change are not re-published (levels use a
+`0.05 dBFS`, scores a `0.001` publish threshold). If no audio chunk arrives for
+250 ms (microphone stopped), the level sensors report `-120 dBFS` instead of
+freezing the last value.
 
 ## Quick start
 
-Add the debug package and point `external_components` at this fork. The
-`external_components` list must include all five components used by the
-device, and `micro_wake_word` must come from the fork because the debug mode
-needs its two probability getters.
+Add the debug package and point `external_components` at this fork. The base
+packages (`respeaker_xvf3800`, `aic3104`, `decimator`) can come from the pinned
+upstream commit via `packages/xvf3800/base.yaml`; only `micro_wake_word` and
+`xvf_debug` need the fork. `micro_wake_word` must come from the fork because the
+debug mode needs its probability getters. Pin `debug_components_ref` to a commit
+SHA for reproducible builds.
 
 ```yaml
 substitutions:
   name: respeaker-xvf3800
   friendly_name: reSpeaker XVF3800
-  respeaker_lite_ref: 2026.12.6
+  # Upstream base (models, sounds, XMOS firmware, base components), pinned commit.
+  respeaker_lite_ref: 19cc13cafa016df2672b00f80e3f2f6953aca90e
   debug_components_url: https://github.com/mame82/Respeaker-ESPHome-integration
-  debug_components_ref: feature/xvf3800-debug-mode
+  # Pin to the commit SHA you built/deployed.
+  debug_components_ref: <fork-commit-sha>
   # Optional: slow down HA sensor updates (default 100ms = 10 Hz).
   # debug_update_interval: 250ms
 
@@ -81,12 +95,9 @@ external_components:
       url: ${debug_components_url}
       ref: ${debug_components_ref}
     components:
-      - respeaker_xvf3800
-      - aic3104
-      - decimator
       - micro_wake_word
       - xvf_debug
-    refresh: 0s
+    refresh: 1d
 ```
 
 For a purely local check, replace the git source with
@@ -104,8 +115,8 @@ esphome upload  config/respeaker-xvf-satellite-debug.yaml --device <host>
 ```
 
 `esphome config` is valid both with and without the debug package. A full
-compile of a local debug test configuration on ESPHome 2026.12.3 succeeded
-(RAM 41.6 %, flash 81.0 %). The normal upstream configuration without the debug
+compile of the device debug configuration on ESPHome 2026.12.3 succeeded
+(RAM 42.0 %, flash 82.6 %). The normal upstream configuration without the debug
 package is unchanged by this feature.
 
 ## LED ring modes and display behaviour
@@ -142,52 +153,65 @@ restored immediately.
   `packages/xvf3800/hardware.yaml`).
 * Levels are RMS dBFS relative to the 16-bit full scale of the decimator
   output (`i2s_mics`: 16-bit stereo 16 kHz; the 32-bit I2S source is converted
-  to 16-bit by the microphone source), smoothed with a one-pole
-  filter (~60 ms time constant). The comms tap has noise suppression and
-  adaptive AGC; the ASR tap has the fixed **ASR output gain** and no noise
-  suppression. The two dBFS values are therefore not calibrated against each
-  other and change when the route/gain settings change.
-* The score is the highest sliding-window mean among enabled, non-internal
-  wake-word models. With the normal single active wake-word selector this is
-  the active model (`text_sensor` shows its friendly name). The cutoff sensor
-  is the live quantized cutoff of that model. Values are published every
-  `${debug_update_interval}` (default `100ms` = 10 Hz) while the debug switch is
-  on; the cutoff/model text sensors only publish on changes.
-* `esphome.wake_word_detected` (from `packages/core/voice-assistant.yaml`) is
-  still fired at detection time; correlate that event timestamp with the HA
-  sensor history to see the score and both channel levels around a false
-  trigger. The debug mode does not suppress the pipeline or Sonos output; if no
-  audible answer is wanted while debugging, disable/pause the satellite route
-  or pipeline in Home Assistant.
+  to 16-bit by the microphone source), smoothed with a one-pole filter with a
+  fixed ~40 ms time constant (alpha derived from the actual chunk duration, so
+  varying I2S chunk sizes do not change the smoothing). The comms tap has noise
+  suppression and adaptive AGC; the ASR tap has the fixed **ASR output gain**
+  and no noise suppression. The two dBFS values are therefore not calibrated
+  against each other and change when the route/gain settings change.
+* The scored model is the enabled, non-internal wake-word model with the
+  highest **score/cutoff ratio** (closest to its trigger threshold), not simply
+  the highest raw score. The cutoff sensor shows its live quantized cutoff;
+  the ratio sensor is `mean / cutoff` (`1.0` = threshold); the peak ratio is
+  latched from debug enable until the next enable. With the normal single
+  active wake-word selector this is the active model (`text_sensor` shows its
+  friendly name).
+* Every wake-word detection while the debug switch is on runs through the
+  `wake_word_detected_hook` in `packages/core/voice-assistant.yaml` (called
+  before mute/timer handling) and stores a trigger snapshot in
+  `sensor.*_debug_wake_word_trigger_count` / `text_sensor.*_debug_wake_word_last_trigger`:
+  count, model, mean score, cutoff, ratio, both channel levels and uptime
+  seconds at the detection instant. That captures muted/ignored/internal
+  detections too, which the 10 Hz live sensors can miss between samples.
+* `esphome.wake_word_detected` is still fired at detection time; correlate that
+  event timestamp with the HA sensor history and the trigger snapshot. The
+  debug mode does not suppress the pipeline or Sonos output; if no audible
+  answer is wanted while debugging, disable/pause the satellite route or
+  pipeline in Home Assistant.
 
 ## False-positive debugging workflow
 
 1. Enable **Wake word debug** in HA; choose **Wake score**.
-2. Watch the LED ring (or the three score/cutoff/model sensors) while normal
-   room audio plays. A false trigger occurs when the white bar crosses the red
-   cutoff LED. The trigger time is also visible as `esphome.wake_word_detected`
-   and as a normal pipeline start.
+2. Watch the LED ring (or the score/cutoff/ratio/model sensors) while normal
+   room audio plays. A false trigger occurs when the white bar reaches/crosses
+   the red cutoff LED (ratio ≥ 1.0); the peak ratio sensor keeps the closest
+   value since enable. The trigger count and `Debug wake word last trigger` text
+   sensor show every detection snapshot (including muted/ignored ones); the
+   same time is also visible as `esphome.wake_word_detected` and as a normal
+   pipeline start.
 3. Compare the live cutoff sensor with what you expect. Cutoffs live in
-   `packages/core/voice-assistant.yaml` (`apply_wake_word_sensitivity`), with
-   quantization `int(cutoff * 255)` in `micro_wake_word/__init__.py`:
+   `packages/core/voice-assistant.yaml` (`apply_wake_word_sensitivity`) and the
+   project-specific `!extend` (e.g. `respeaker-xvf3800-custom.yaml` in the
+   device repo, which sets `hey_edith` and `kenobi`), with quantization
+   `int(cutoff * 255)` in `micro_wake_word/__init__.py`:
 
    | Model | Slightly | Moderately | Very | Notes |
    | --- | --- | --- | --- | --- |
    | `okay_nabu` | 217 = 0.85 | 176 = 0.69 | 143 = 0.56 | Manifest default 0.85 |
    | `hey_jarvis` | 247 = 0.97 | 235 = 0.92 | 212 = 0.83 | Manifest default 0.97 |
    | `hey_mycroft` | 253 = 0.99 | 242 = 0.95 | 237 = 0.93 | Manifest default 0.99 |
-   | `kenobi` | **229 = 0.90** | **229 = 0.90** | **229 = 0.90** | Not in the script; manifest default `probability_cutoff: 0.9` (`microwakeword/models/v2/kenobi.json`), sliding window 5, step 10. |
+   | `kenobi` | 247 = 0.97 | 229 = 0.90 | 204 = 0.80 | Manifest default 0.90; local `!extend` in the device config now sets this cutoff (`microwakeword/models/v2/kenobi.json`, sliding window 5, step 10). |
    | `hey_edith` (local `!extend`) | 156 = 0.61 | 128 = 0.50 | 102 = 0.40 | Local model default 0.61 (`int(0.61*255)=155`; script uses 156). |
 
    When Home Assistant verifies the wake word (`va.is_wake_word_audio_active()`),
    the core script lowers `okay_nabu`/`hey_jarvis`/`hey_mycroft` to 128 / 102 / 77
-   (0.50 / 0.40 / 0.30) and `hey_edith` to 128 / 102 / 77; **`kenobi` stays at
-   229 = 0.90**. The VAD model (`probability_cutoff: 0.05`) is disabled while HA
-   verifies the wake word, so in normal mode a detection also needs the VAD to
-   pass. If `kenobi` is the active model and its cutoff needs to follow the
-   sensitivity selector, add an explicit
-   `id(kenobi).set_probability_cutoff(...)` to the local `!extend` script (and
-   re-flash); the debug cutoff sensor then shows the new value live.
+   (0.50 / 0.40 / 0.30); the local `!extend` lowers `hey_edith` to 128 / 102 / 77
+   and `kenobi` to 230 / 204 / 179 (0.90 / 0.80 / 0.70). The VAD model
+   (`probability_cutoff: 0.05`) is disabled while HA verifies the wake word, so
+   in normal mode a detection also needs the VAD to pass. The Kenobi values are
+   starting points for calibration with the debug cutoff/ratio/trigger snapshot
+   sensors (especially `Slightly sensitive`, which is stricter than before at
+   0.97).
 4. Switch to **Levels**. The two halves show whether the false trigger
    correlates with a high ASR/wake-word level, a high STT/comms level, or a
    difference between the two taps. Adjust **Debug level marker** to find the
@@ -221,11 +245,12 @@ restored immediately.
   chunks/s) and a few small atomics; the largest extra cost is the vendored
   `micro_wake_word` component (same code as ESPHome 2026.12.3 plus the getters).
 * The vendored `micro_wake_word` is pinned to ESPHome 2026.12.3. Re-copy it
-  when upgrading ESPHome, or upstream the two getters to ESPHome and drop the
+  when upgrading ESPHome, or upstream the getters to ESPHome and drop the
   override.
 * The debug switch is `ALWAYS_OFF` on boot, so a reboot cannot leave the ring
   stuck in debug mode. `Debug LED mode` and `Debug level marker` restore their
-  saved values; sensor entities keep their last values after switching off.
+  saved values; after switching off the live sensors publish neutral values
+  once and the last trigger snapshot stays visible.
 * The debug mode is diagnostic only, not a fix for false wake-word triggers.
   Use it to measure scores/levels and then change the relevant model cutoff,
   sensitivity, gain or acoustic setup deliberately.
@@ -244,8 +269,10 @@ restored immediately.
 * **Score stays at 0 / model shows `None`:** no non-internal wake-word model is
   enabled on the device, or Home Assistant has not applied the active wake-word
   selection yet (reload/check the wake-word select entities).
-* **Sensors stop updating but keep old values:** expected after switching the
-  debug switch off; turn it on again.
+* **Sensors update slowly or stay at 0:** if the debug switch was turned off
+  they publish neutral values once (`-120 dBFS`, `0`, model `Off`). While on,
+  unchanged values are not re-published, so history stays flat during silence;
+  the last trigger snapshot remains from the last detection.
 * **Build fails with missing probability getters:** `micro_wake_word` is still
   being loaded from upstream instead of the fork; ensure the `external_components`
   block lists `micro_wake_word` with the fork URL/ref (or local `esphome/components`).
@@ -254,7 +281,7 @@ restored immediately.
 
 * `esphome config` (ESPHome 2026.12.3): valid with the debug package and without
   it.
-* Full `esphome compile` of a local debug test configuration: successful, RAM
-  41.6 % (`142203/341760` B), flash 81.0 % (`3186275/3932160` B).
-* No device was flashed from the development environment; verify LED/quiet
-  window behaviour on hardware before longer use.
+* Full `esphome compile` of the home_lan device debug configuration: successful,
+  RAM 42.0 % (`143435/341760` B), flash 82.6 % (`3249679/3932160` B).
+* Hardware verification is done via Home Assistant after OTA; verify LED/quiet
+  window behaviour on the device before longer use.

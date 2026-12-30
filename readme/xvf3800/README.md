@@ -634,10 +634,12 @@ value from the last 500 ms.
 This fork adds an opt-in diagnostic mode for false wake-word triggers. The
 `packages/xvf3800/debug.yaml` package plus the `xvf_debug` component and a
 vendored `micro_wake_word` probability getter add HA sensors for both DSP
-channels (comms/STT and ASR/wake-word), the live wake-word score and cutoff, and
-a configurable LED-ring overlay (white level bars + amber/red threshold marker,
-or a 12-LED score bar + red cutoff marker). The debug switch is off by default
-and the normal configuration without the debug package is unchanged.
+channels (comms/STT and ASR/wake-word), the live wake-word score (mean, last,
+window max), cutoff, score/cutoff ratio, latched peak ratio, a trigger
+snapshot per detection, and a configurable LED-ring overlay (white level bars +
+amber/red threshold marker, or a 12-LED score bar + red cutoff marker). The
+debug switch is off by default and the normal configuration without the debug
+package is unchanged.
 
 See [debug-mode.md](debug-mode.md) for build setup, Home Assistant entities,
 LED/sensor behaviour, false-positive workflow and limits.
