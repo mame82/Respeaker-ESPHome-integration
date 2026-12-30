@@ -126,7 +126,8 @@ void XvfDebug::update() {
   if (this->wake_score_sensor_ != nullptr) {
     this->wake_score_sensor_->publish_state(best_score);
   }
-  if (this->wake_cutoff_sensor_ != nullptr && std::fabs(best_cutoff - this->last_cutoff_) > 0.0005f) {
+  if (this->wake_cutoff_sensor_ != nullptr &&
+      (std::isnan(this->last_cutoff_) || std::fabs(best_cutoff - this->last_cutoff_) > 0.0005f)) {
     this->wake_cutoff_sensor_->publish_state(best_cutoff);
     this->last_cutoff_ = best_cutoff;
   }

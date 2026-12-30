@@ -41,7 +41,14 @@ class XvfDebug : public PollingComponent {
   void set_wake_cutoff_sensor(sensor::Sensor *s) { this->wake_cutoff_sensor_ = s; }
   void set_wake_model_sensor(text_sensor::TextSensor *s) { this->wake_model_sensor_ = s; }
 
-  void set_enabled(bool enabled) { this->enabled_.store(enabled, std::memory_order_relaxed); }
+  void set_enabled(bool enabled) {
+    if (enabled && !this->enabled_.load(std::memory_order_relaxed)) {
+      // Re-publish cutoff/model on every enable, also after debug-off changes.
+      this->last_cutoff_ = NAN;
+      this->last_model_.clear();
+    }
+    this->enabled_.store(enabled, std::memory_order_relaxed);
+  }
   bool is_enabled() const { return this->enabled_.load(std::memory_order_relaxed); }
 
   /// Latest smoothed levels in dBFS (relative to 32-bit full scale). Read by the
