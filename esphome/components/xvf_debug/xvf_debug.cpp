@@ -192,7 +192,8 @@ void XvfDebug::publish_disabled_() {
 
 void XvfDebug::update() {
   if (!this->enabled_.load(std::memory_order_relaxed)) {
-    if (this->reset_pending_.exchange(false, std::memory_order_relaxed)) {
+    if (this->reset_pending_) {
+      this->reset_pending_ = false;
       this->publish_disabled_();
     }
     return;
