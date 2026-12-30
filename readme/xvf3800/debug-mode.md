@@ -140,7 +140,9 @@ restored immediately.
   default), channel 1 = ASR (wake word by default). With the DSP route **ASR to
   STT and wake word**, both channels carry the ASR output (see
   `packages/xvf3800/hardware.yaml`).
-* Levels are RMS dBFS relative to 32-bit full scale, smoothed with a one-pole
+* Levels are RMS dBFS relative to the 16-bit full scale of the decimator
+  output (`i2s_mics`: 16-bit stereo 16 kHz; the 32-bit I2S source is converted
+  to 16-bit by the microphone source), smoothed with a one-pole
   filter (~60 ms time constant). The comms tap has noise suppression and
   adaptive AGC; the ASR tap has the fixed **ASR output gain** and no noise
   suppression. The two dBFS values are therefore not calibrated against each
@@ -207,8 +209,9 @@ restored immediately.
   that. DSP-side `AEC_SPENERGY_VALUES` / `AEC_AZIMUTH_VALUES` over I2C would be
   the way to add beam energy later, observing the LED quiet window
   (`led_quiet_remaining_ms()`).
-* dBFS is relative to 32-bit full scale of the decimator (`i2s_mics`, 16 kHz
-  stereo, 32-bit samples); the ASR path has `ASR output gain` applied, so the
+* dBFS is relative to 16-bit full scale of the decimator output (`i2s_mics`,
+  16 kHz stereo, 16-bit samples; the 32-bit I2S source is converted to 16-bit
+  by the microphone source); the ASR path has `ASR output gain` applied, so the
   two channels are not directly calibrated against each other.
 * The LED overlay writes frames at up to the 50 ms animation tick; unchanged
   frames are dropped by `set_led_ring()`. It does not add I2C polls, so it does
