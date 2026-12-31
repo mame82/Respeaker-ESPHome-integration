@@ -19,6 +19,10 @@ substitutions:
   factory_reset_cancelled_sound_file: https://raw.githubusercontent.com/formatBCE/Respeaker-ESPHome-integration/${satellite_core_ref}/sounds/factory_reset_cancelled.opus
   factory_reset_confirmed_sound_file: https://raw.githubusercontent.com/formatBCE/Respeaker-ESPHome-integration/${satellite_core_ref}/sounds/factory_reset_confirmed.opus
   error_cloud_expired_sound_file: https://raw.githubusercontent.com/formatBCE/Respeaker-ESPHome-integration/${satellite_core_ref}/sounds/error_cloud_expired.opus
+  # Optional delay before voice_assistant.start when a remote wake cue (e.g. a
+  # TTS greeting on room speakers) is played by Home Assistant after
+  # esphome.wake_word_detected. 0ms keeps the upstream behaviour.
+  wake_cue_delay: 0ms
 
 api:
   actions:
@@ -168,6 +172,11 @@ micro_wake_word:
                                             priority: true
                                             sound_file: "wake_word_triggered_sound"
                                         - delay: 300ms
+                                  # Optional remote wake cue wait (see substitution): room
+                                  # speakers can play a short greeting first; the microphone
+                                  # opens afterwards, so the cue is not transcribed and the
+                                  # first command word is not cut off.
+                                  - delay: ${wake_cue_delay}
                             - voice_assistant.start:
                                 wake_word: !lambda return wake_word;
                             # Device hook, empty here. See the script below.
