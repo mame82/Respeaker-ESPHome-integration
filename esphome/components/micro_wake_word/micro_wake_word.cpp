@@ -501,6 +501,9 @@ void MicroWakeWord::loop() {
           ESP_LOGD(TAG, "Detected '%s' with sliding average probability is %.2f and max probability is %.2f",
                    detection_event.wake_word->c_str(), (detection_event.average_probability / uint8_to_float_divisor),
                    (detection_event.max_probability / uint8_to_float_divisor));
+          this->last_detection_average_probability_ = detection_event.average_probability;
+          this->last_detection_max_probability_ = detection_event.max_probability;
+          this->last_detection_probability_cutoff_ = detection_event.probability_cutoff;
           this->wake_word_detected_callback_.call(detection_event);
           this->wake_word_detected_trigger_.trigger(*detection_event.wake_word);
           if (this->stop_after_detection_) {

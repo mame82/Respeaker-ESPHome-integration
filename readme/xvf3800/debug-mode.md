@@ -34,7 +34,7 @@ configuration. The entity IDs use the device's normal name prefix (for example
 | `sensor.*_debug_wake_word_cutoff` | sensor, 0..1 | Live cutoff of that model; published when it changes. |
 | `text_sensor.*_debug_wake_word_model` | text sensor | Friendly name of the scored model (e.g. `Kenobi`, `Hey Edith`, `None`, `Off`). |
 | `sensor.*_debug_wake_word_trigger_count` | sensor, count | Wake-word detections recorded while the debug switch was on (reset on enable). |
-| `text_sensor.*_debug_wake_word_last_trigger` | text sensor | Snapshot of the last detection, e.g. `#1 Kenobi score=0.912 cutoff=0.969 ratio=0.94 comms=-41.2 asr=-45.0 t=1234s`. |
+| `text_sensor.*_debug_wake_word_last_trigger` | text sensor | Snapshot of the last detection, e.g. `#1 Kenobi score=0.912 max=0.988 cutoff=0.969 ratio=0.94 comms=-41.2 asr=-45.0 t=1234s` (score/max/cutoff from the accepted `DetectionEvent`). |
 
 While the debug switch is off, the component skips the audio math and does not
 send periodic updates. Turning the switch **off** publishes neutral values once
@@ -170,9 +170,11 @@ restored immediately.
   `wake_word_detected_hook` in `packages/core/voice-assistant.yaml` (called
   before mute/timer handling) and stores a trigger snapshot in
   `sensor.*_debug_wake_word_trigger_count` / `text_sensor.*_debug_wake_word_last_trigger`:
-  count, model, mean score, cutoff, ratio, both channel levels and uptime
-  seconds at the detection instant. That captures muted/ignored/internal
-  detections too, which the 10 Hz live sensors can miss between samples.
+  count, model, mean score, window max (`max=`), cutoff, ratio, both channel
+  levels and uptime seconds at the detection instant (score/max/cutoff from
+  the accepted DetectionEvent, not the delayed live window). That captures
+  muted/ignored/internal detections too, which the 10 Hz live sensors can
+  miss between samples.
 * `esphome.wake_word_detected` is still fired at detection time; correlate that
   event timestamp with the HA sensor history and the trigger snapshot. The
   debug mode does not suppress the pipeline or Sonos output; if no audible

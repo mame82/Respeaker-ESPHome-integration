@@ -292,11 +292,26 @@ void XvfDebug::record_trigger(const std::string &wake_word) {
 
   this->trigger_count_++;
   const std::string &name = wake_word.empty() ? this->last_model_ : wake_word;
-  char buffer[192];
-  std::snprintf(buffer, sizeof(buffer), "#%u %s score=%.3f cutoff=%.3f ratio=%.2f comms=%.1f asr=%.1f t=%us",
-                static_cast<unsigned>(this->trigger_count_), name.c_str(), this->get_wake_score(),
-                this->get_wake_cutoff(), this->get_wake_ratio(), this->get_comms_level_dbfs(),
-                this->get_asr_level_dbfs(), static_cast<unsigned>(millis() / 1000));
+  // Prefer the values from the accepted DetectionEvent: the live sliding
+  // window has already advanced by the time the main-loop hook runs.
+  float score = this->get_wake_score();
+  float max_score = score;
+  float cutoff = this->get_wake_cutoff();
+  if (this->mww_ != nullptr) {
+    const uint8_t detection_cutoff = this->mww_->get_last_detection_probability_cutoff();
+    if (detection_cutoff > 0) {
+      score = this->mww_->get_last_detection_average_probability() / 255.0f;
+      max_score = this->mww_->get_last_detection_max_probability() / 255.0f;
+      cutoff = detection_cutoff / 255.0f;
+    }
+  }
+  const float ratio = cutoff > 0.0f ? score / cutoff : 0.0f;
+  char buffer[224];
+  std::snprintf(buffer, sizeof(buffer),
+                "#%u %s score=%.3f max=%.3f cutoff=%.3f ratio=%.2f comms=%.1f asr=%.1f t=%us",
+                static_cast<unsigned>(this->trigger_count_), name.c_str(), score, max_score, cutoff, ratio,
+                this->get_comms_level_dbfs(), this->get_asr_level_dbfs(),
+                static_cast<unsigned>(millis() / 1000));
   this->last_trigger_ = buffer;
   this->trigger_publish_pending_ = true;
 }

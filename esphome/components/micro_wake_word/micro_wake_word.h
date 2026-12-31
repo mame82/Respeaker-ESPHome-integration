@@ -121,6 +121,14 @@ class MicroWakeWord final : public Component
   // Since these are pointers to the WakeWordModel objects, the voice assistant component can enable or disable them
   std::vector<WakeWordModel *> get_wake_words();
 
+  // Debug accessors (XVF3800 debug fork): detection-event values of the last
+  // accepted detection (quantized 0-255). Set before the trigger fires, so
+  // consumers see the exact score/cutoff at detection time instead of the
+  // already-advanced live sliding window.
+  uint8_t get_last_detection_average_probability() const { return this->last_detection_average_probability_; }
+  uint8_t get_last_detection_max_probability() const { return this->last_detection_max_probability_; }
+  uint8_t get_last_detection_probability_cutoff() const { return this->last_detection_probability_cutoff_; }
+
  protected:
   microphone::MicrophoneSource *microphone_source_{nullptr};
   Trigger<std::string> wake_word_detected_trigger_;
@@ -130,6 +138,11 @@ class MicroWakeWord final : public Component
   std::weak_ptr<ring_buffer::RingBuffer> ring_buffer_;
   std::vector<WakeWordModel *> wake_word_models_;
   std::vector<std::unique_ptr<WakeWordModel>> runtime_models_;
+
+  // Detection-event snapshot of the last accepted detection (main loop only).
+  uint8_t last_detection_average_probability_{0};
+  uint8_t last_detection_max_probability_{0};
+  uint8_t last_detection_probability_cutoff_{0};
 
 #ifdef USE_MICRO_WAKE_WORD_VAD
   std::unique_ptr<VADModel> vad_model_;
