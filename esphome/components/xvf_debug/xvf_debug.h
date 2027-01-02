@@ -94,8 +94,10 @@ class XvfDebug : public PollingComponent {
   void clear_recordings();
   /// WAV size of one clip (0 until PSRAM buffers were allocated).
   size_t get_recording_wav_size() const { return this->recording_wav_size_; }
-  /// Copies a stored WAV clip into dst; returns false when seq is not stored.
-  bool copy_recording_wav(uint32_t seq, uint8_t *dst, size_t dst_size, size_t *out_size);
+  /// Copies a byte range of a stored WAV clip into dst; returns false when
+  /// seq is not stored or offset is out of range. Used for chunked HTTP GETs.
+  bool copy_recording_wav_range(uint32_t seq, size_t offset, size_t len, uint8_t *dst, size_t dst_size,
+                                size_t *out_len);
   /// JSON manifest of stored clips and current recording state.
   std::string build_recordings_json();
 

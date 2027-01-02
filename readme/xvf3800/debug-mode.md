@@ -211,15 +211,21 @@ the custom wake-word models:
   only, no authentication):
   * `GET /wakeword` (or `/wakeword/recordings.json`) — JSON manifest with
     configuration, `next_seq`, stored clips, metadata and URLs.
-  * `GET /wakeword/clip/<seq>.wav` — WAV file of one stored clip.
+  * `GET /wakeword/clip/<seq>.wav?offset=<n>&len=<bytes>` — byte range of one
+    stored WAV clip (default 8 KiB, max 16 KiB per response, with
+    `Content-Range`). The response is intentionally chunked because a single
+    ~100 KiB response exceeds the ESP-IDF httpd non-blocking send buffer on
+    this device and resets the session; the fetch helper concatenates the
+    chunks into the WAV file locally.
   * `POST /wakeword/clear` — drop stored clips (sequence keeps counting).
   * The manifest is also visible via the `Debug wake word recording count`
     sensor in Home Assistant; the clear button calls the same clear path.
 * The `home_lan` project fetches the clips with
-  `python scripts/ai/fetch_wakeword_recordings.py` into the git-ignored folder
-  `archive/wakeword_triggers/` (WAV + `.json` sidecar metadata). The audio is
-  private room audio; clear the device and delete local files when no longer
-  needed.
+  `python scripts/ai/fetch_wakeword_recordings.py` (including `--watch`) into
+  the git-ignored folder `archive/wakeword_triggers/` (WAV + `.json` sidecar
+  metadata); it requests the chunked clip ranges and assembles the WAV. The
+  audio is private room audio; clear the device and delete local files when no
+  longer needed.
 
 Example manifest clip entry:
 

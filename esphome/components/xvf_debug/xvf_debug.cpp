@@ -373,9 +373,10 @@ void XvfDebug::store_recording_(const std::string &wake_word, float score, float
   this->publish_recording_count_();
 }
 
-bool XvfDebug::copy_recording_wav(uint32_t seq, uint8_t *dst, size_t dst_size, size_t *out_size) {
+bool XvfDebug::copy_recording_wav_range(uint32_t seq, size_t offset, size_t len, uint8_t *dst,
+                                         size_t dst_size, size_t *out_len) {
   if (this->recording_block_ == nullptr || this->recording_mutex_ == nullptr ||
-      this->recording_wav_size_ == 0 || dst == nullptr || dst_size < this->recording_wav_size_) {
+      this->recording_wav_size_ == 0 || dst == nullptr || dst_size == 0) {
     return false;
   }
   if (xSemaphoreTake(this->recording_mutex_, pdMS_TO_TICKS(100)) != pdTRUE) {
@@ -385,12 +386,18 @@ bool XvfDebug::copy_recording_wav(uint32_t seq, uint8_t *dst, size_t dst_size, s
   for (uint8_t i = 0; i < this->recording_slots_; ++i) {
     const RecordingMeta &meta = this->recording_meta_[i];
     if (meta.valid && meta.seq == seq) {
-      std::memcpy(dst, this->clip_buffers_ + static_cast<size_t>(i) * this->recording_wav_size_,
-                  this->recording_wav_size_);
-      if (out_size != nullptr) {
-        *out_size = this->recording_wav_size_;
+      if (offset < this->recording_wav_size_) {
+        size_t count = std::min(len, this->recording_wav_size_ - offset);
+        count = std::min(count, dst_size);
+        if (count > 0) {
+          std::memcpy(dst, this->clip_buffers_ + static_cast<size_t>(i) * this->recording_wav_size_ + offset,
+                      count);
+          if (out_len != nullptr) {
+            *out_len = count;
+          }
+          found = true;
+        }
       }
-      found = true;
       break;
     }
   }
@@ -507,13 +514,51 @@ void WakeWordRecordingWebHandler::handleRequest(AsyncWebServerRequest *request) 
       request->send(404, "text/plain", "no recordings");
       return;
     }
-    auto *copy = static_cast<uint8_t *>(heap_caps_malloc(wav_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    // Responses are sent in small chunks (default 8 KiB, max 16 KiB). A single
+    // ~100 KiB response exceeds the ESP-IDF httpd non-blocking send buffer and
+    // stalls/resets the session on this device; the fetch script concatenates
+    // the ranges into the WAV file.
+    size_t offset = 0;
+    if (request->hasArg("offset")) {
+      const std::string raw = request->arg("offset");
+      char *end = nullptr;
+      const unsigned long value = std::strtoul(raw.c_str(), &end, 10);
+      if (raw.empty() || end == raw.c_str() || (end != nullptr && *end != '\0')) {
+        request->send(400, "text/plain", "invalid offset");
+        return;
+      }
+      offset = static_cast<size_t>(value);
+    }
+    size_t chunk_len = 8192;
+    if (request->hasArg("len")) {
+      const std::string raw = request->arg("len");
+      char *end = nullptr;
+      const unsigned long value = std::strtoul(raw.c_str(), &end, 10);
+      if (raw.empty() || end == raw.c_str() || (end != nullptr && *end != '\0') || value == 0) {
+        request->send(400, "text/plain", "invalid len");
+        return;
+      }
+      chunk_len = static_cast<size_t>(value);
+    }
+    if (chunk_len > 16384) {
+      chunk_len = 16384;
+    }
+    if (offset >= wav_size) {
+      request->send(400, "text/plain", "offset out of range");
+      return;
+    }
+    if (chunk_len > wav_size - offset) {
+      chunk_len = wav_size - offset;
+    }
+    auto *copy = static_cast<uint8_t *>(heap_caps_malloc(chunk_len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (copy == nullptr) {
       request->send(503, "text/plain", "out of memory");
       return;
     }
     size_t out_size = 0;
-    if (!this->owner_->copy_recording_wav(static_cast<uint32_t>(seq), copy, wav_size, &out_size)) {
+    if (!this->owner_->copy_recording_wav_range(static_cast<uint32_t>(seq), offset, chunk_len, copy, chunk_len,
+                                                &out_size) ||
+        out_size == 0) {
       heap_caps_free(copy);
       request->send(404, "text/plain", "recording not found");
       return;
@@ -524,6 +569,10 @@ void WakeWordRecordingWebHandler::handleRequest(AsyncWebServerRequest *request) 
       request->send(500, "text/plain", "response allocation failed");
       return;
     }
+    char range_buf[64];
+    std::snprintf(range_buf, sizeof(range_buf), "bytes %u-%u/%u", static_cast<unsigned>(offset),
+                  static_cast<unsigned>(offset + out_size - 1), static_cast<unsigned>(wav_size));
+    response->addHeader("Content-Range", range_buf);
     response->addHeader("Cache-Control", "no-store");
     request->send(response);
     delete response;
