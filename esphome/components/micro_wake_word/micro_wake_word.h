@@ -62,6 +62,10 @@ class MicroWakeWord final : public Component
     this->microphone_source_ = microphone_source;
   }
 
+  /// Debug hook (XVF3800 fork): access the processed microphone source
+  /// (16 kHz mono with the configured gain_factor) for audio recording.
+  microphone::MicrophoneSource *get_microphone_source() const { return this->microphone_source_; }
+
   void set_stop_after_detection(bool stop_after_detection) { this->stop_after_detection_ = stop_after_detection; }
 
   void set_task_stack_in_psram(bool task_stack_in_psram) { this->task_stack_in_psram_ = task_stack_in_psram; }

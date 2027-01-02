@@ -4,6 +4,7 @@ from esphome.components import micro_wake_word, microphone, sensor, text_sensor
 from esphome.const import CONF_ID, CONF_MICROPHONE
 
 CODEOWNERS = ["@formatBCE"]
+AUTO_LOAD = ["web_server_base"]
 DEPENDENCIES = ["microphone", "micro_wake_word"]
 
 CONF_MICRO_WAKE_WORD = "micro_wake_word"
@@ -17,6 +18,9 @@ CONF_WAKE_CUTOFF = "wake_cutoff"
 CONF_WAKE_MODEL = "wake_model"
 CONF_TRIGGER_COUNT = "trigger_count"
 CONF_LAST_TRIGGER = "last_trigger"
+CONF_RECORDING_COUNT = "recording_count"
+CONF_RECORDING_SLOTS = "recording_slots"
+CONF_RECORDING_DURATION = "recording_duration"
 
 xvf_debug_ns = cg.esphome_ns.namespace("xvf_debug")
 XvfDebug = xvf_debug_ns.class_("XvfDebug", cg.PollingComponent)
@@ -97,6 +101,18 @@ CONFIG_SCHEMA = cv.Schema(
             icon="mdi:flash-alert",
             entity_category="diagnostic",
         ),
+        cv.Optional(CONF_RECORDING_COUNT): sensor.sensor_schema(
+            DebugSensor,
+            icon="mdi:record-rec",
+            accuracy_decimals=0,
+            state_class="measurement",
+            entity_category="diagnostic",
+        ),
+        cv.Optional(CONF_RECORDING_SLOTS, default=16): cv.int_range(min=1, max=16),
+        cv.Optional(CONF_RECORDING_DURATION, default="3200ms"): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Range(min=cv.TimePeriod(seconds=1), max=cv.TimePeriod(seconds=10)),
+        ),
     }
 ).extend(cv.polling_component_schema("100ms"))
 
@@ -138,3 +154,14 @@ async def to_code(config):
         ts = cg.new_Pvariable(conf[CONF_ID])
         await text_sensor.register_text_sensor(ts, conf)
         cg.add(var.set_last_trigger_sensor(ts))
+    if conf := config.get(CONF_RECORDING_COUNT):
+        sens = cg.new_Pvariable(conf[CONF_ID])
+        await sensor.register_sensor(sens, conf)
+        cg.add(var.set_recording_count_sensor(sens))
+
+    cg.add(var.set_recording_slots(config[CONF_RECORDING_SLOTS]))
+    cg.add(
+        var.set_recording_duration_ms(
+            int(config[CONF_RECORDING_DURATION].total_milliseconds)
+        )
+    )

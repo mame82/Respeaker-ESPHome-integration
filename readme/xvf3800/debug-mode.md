@@ -35,6 +35,9 @@ configuration. The entity IDs use the device's normal name prefix (for example
 | `text_sensor.*_debug_wake_word_model` | text sensor | Friendly name of the scored model (e.g. `Kenobi`, `Hey Edith`, `None`, `Off`). |
 | `sensor.*_debug_wake_word_trigger_count` | sensor, count | Wake-word detections recorded while the debug switch was on (reset on enable). |
 | `text_sensor.*_debug_wake_word_last_trigger` | text sensor | Snapshot of the last detection, e.g. `#1 Kenobi score=0.912 max=0.988 cutoff=0.969 ratio=0.94 comms=-41.2 asr=-45.0 t=1234s` (score/max/cutoff from the accepted `DetectionEvent`). |
+| `switch.*_debug_record_wake_word` | switch, diagnostic | Additional debug option: records the last 3.2 s before every non-internal wake-word detection as a temporary WAV clip (16 kHz mono 16-bit microWakeWord input, PSRAM ring buffer). `ALWAYS_OFF` at boot; requires **Wake word debug** on. |
+| `sensor.*_debug_wake_word_recording_count` | sensor, count | Number of currently stored clips (0..`recording_slots`, default 16). |
+| `button.*_debug_clear_wake_word_recordings` | button, diagnostic | Clears stored clips on the device (sequence keeps counting). |
 
 While the debug switch is off, the component skips the audio math and does not
 send periodic updates. Turning the switch **off** publishes neutral values once
@@ -181,6 +184,67 @@ restored immediately.
   answer is wanted while debugging, disable/pause the satellite route or
   pipeline in Home Assistant.
 
+## Wake-word trigger recordings (hard-negative mining)
+
+The debug package can additionally store the audio that caused a wake-word
+detection, so false triggers can be used as real hard negatives for retraining
+the custom wake-word models:
+
+* `xvf_debug` hooks the processed `micro_wake_word` microphone source (not the
+  raw stereo mic): the recorded stream is exactly the model input — **16 kHz
+  mono, 16-bit PCM, `gain_factor` already applied** (4x in the stock config).
+* A **PSRAM ring buffer** continuously keeps the last `recording_duration`
+  (default `3200ms` = 3.2 s, aligned with the training augmentation window)
+  while recording is enabled. On each accepted wake-word detection (except the
+  internal `Stop`/`Snooze` models) the pre-roll is copied into the next WAV slot
+  with a small metadata record (wake word, sequence, timestamp/uptime, score,
+  max, cutoff, ratio, comms/ASR dBFS).
+* Up to `recording_slots` clips (default 16, max 16) are kept in a circular
+  buffer; the oldest clip is overwritten. Memory is allocated lazily in PSRAM
+  on the first enable: `slots * (44 + duration_ms * 32)` bytes (~1.64 MiB for
+  16 x 3200 ms). Allocation failure is logged and recording stays off.
+* The option is a **second switch** in the debug UI:
+  `Debug record wake word audio` (`ALWAYS_OFF` at boot). It only turns on while
+  `Wake word debug` is on; turning debug off stops recording as well. Turning
+  recording off stops capturing but keeps already stored clips available.
+* Clips are served by the shared ESPHome HTTP server on **port 80** (local LAN
+  only, no authentication):
+  * `GET /wakeword` (or `/wakeword/recordings.json`) — JSON manifest with
+    configuration, `next_seq`, stored clips, metadata and URLs.
+  * `GET /wakeword/clip/<seq>.wav` — WAV file of one stored clip.
+  * `POST /wakeword/clear` — drop stored clips (sequence keeps counting).
+  * The manifest is also visible via the `Debug wake word recording count`
+    sensor in Home Assistant; the clear button calls the same clear path.
+* The `home_lan` project fetches the clips with
+  `python scripts/ai/fetch_wakeword_recordings.py` into the git-ignored folder
+  `archive/wakeword_triggers/` (WAV + `.json` sidecar metadata). The audio is
+  private room audio; clear the device and delete local files when no longer
+  needed.
+
+Example manifest clip entry:
+
+```json
+{
+  "seq": 3,
+  "wake_word": "hey Kopernikus",
+  "timestamp": 1798861234,
+  "uptime_s": 4321,
+  "score": 0.931,
+  "max": 0.987,
+  "cutoff": 0.925,
+  "ratio": 1.01,
+  "comms_dbfs": -27.4,
+  "asr_dbfs": -25.8,
+  "bytes": 102444,
+  "url": "/wakeword/clip/3.wav"
+}
+```
+
+The 3.2 s window ends at the detection instant; post-trigger audio (greeting,
+pipeline pause) is intentionally not part of the clip. The clip is raw PCM
+inside a standard RIFF/WAVE header and can be used directly as a 16 kHz mono
+hard negative clip.
+
 ## False-positive debugging workflow
 
 1. Enable **Wake word debug** in HA; choose **Wake score**.
@@ -256,6 +320,14 @@ restored immediately.
 * The debug mode is diagnostic only, not a fix for false wake-word triggers.
   Use it to measure scores/levels and then change the relevant model cutoff,
   sensitivity, gain or acoustic setup deliberately.
+* Recording buffers live in PSRAM (~1.64 MiB with the defaults) and are
+  allocated on first enable; the stored clips are lost on reboot. The HTTP
+  endpoint has no authentication and is reachable on the local network while
+  Wi-Fi/API is up; do not expose port 80 to untrusted networks. `recording_slots`
+  (1..16) and `recording_duration` (1..10 s) can be overridden in the
+  `xvf_debug` config; the recorded stream is the model input after
+  `micro_wake_word` `gain_factor`, so changing that gain changes the clip level
+  accordingly.
 
 ## Troubleshooting
 

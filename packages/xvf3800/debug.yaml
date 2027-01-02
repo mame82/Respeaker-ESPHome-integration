@@ -11,6 +11,11 @@
 #     esphome/components/micro_wake_word/streaming_model.h), plus a latched
 #     peak ratio and a trigger snapshot per detection
 #   - LED ring overlay: white bars + threshold/cutoff marker in amber/red
+#   - optional wake-word trigger recording (second debug switch): PSRAM ring
+#     buffer of the processed microWakeWord input stream (16 kHz mono 16-bit),
+#     saved as 3.2 s WAV pre-roll clips per detection; downloadable from the
+#     local HTTP server (/wakeword, /wakeword/clip/<seq>.wav,
+#     POST /wakeword/clear)
 #
 # Include this package after the base package in the device configuration and
 # point external_components at this fork (see readme/xvf3800/debug-mode.md).
@@ -26,6 +31,12 @@ xvf_debug:
   microphone: i2s_mics
   micro_wake_word: mww
   update_interval: ${debug_update_interval}
+  # Pre-roll before the detection (16 kHz mono 16-bit mWW input, gain_factor
+  # already applied). Memory: slots * (44 + duration_ms * 32) bytes in PSRAM;
+  # 16 slots x 3200 ms = ~1.64 MiB PSRAM, allocated lazily when recording is
+  # enabled the first time. Override in the device config if needed.
+  recording_duration: 3200ms
+  recording_slots: 16
   comms_level:
     name: "Debug STT comms level"
   asr_level:
@@ -46,6 +57,8 @@ xvf_debug:
     name: "Debug wake word trigger count"
   last_trigger:
     name: "Debug wake word last trigger"
+  recording_count:
+    name: "Debug wake word recording count"
 
 switch:
   - platform: template
@@ -64,7 +77,47 @@ switch:
           id(xvf_debug_tap).set_enabled(false);
           id(debug_overlay_active) = false;
           id(led_force_update) = true;
+      - switch.turn_off: debug_record_wake_word
       - script.execute: control_leds
+
+  # Additional debug-mode option: store the last 3.2 s before every wake-word
+  # detection as a 16 kHz mono WAV clip in PSRAM (for hard-negative mining).
+  # Requires "Wake word debug" to be on; ALWAYS_OFF at boot. Turning it off
+  # stops capturing but keeps already stored clips downloadable via HTTP.
+  - platform: template
+    id: debug_record_wake_word
+    name: "Debug record wake word audio"
+    icon: "mdi:record-rec"
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    entity_category: diagnostic
+    on_turn_on:
+      - if:
+          condition:
+            switch.is_on: debug_mode
+          then:
+            - lambda: id(xvf_debug_tap).set_recording_enabled(true);
+            - if:
+                condition:
+                  lambda: return !id(xvf_debug_tap).is_recording_enabled();
+                then:
+                  - switch.turn_off: debug_record_wake_word
+          else:
+            - logger.log:
+                level: WARN
+                format: "Wake word recording needs 'Wake word debug' enabled"
+            - switch.turn_off: debug_record_wake_word
+    on_turn_off:
+      - lambda: id(xvf_debug_tap).set_recording_enabled(false);
+
+button:
+  - platform: template
+    id: debug_clear_wake_word_recordings
+    name: "Debug clear wake word recordings"
+    icon: "mdi:delete-sweep"
+    entity_category: diagnostic
+    on_press:
+      - lambda: id(xvf_debug_tap).clear_recordings();
 
 select:
   - platform: template

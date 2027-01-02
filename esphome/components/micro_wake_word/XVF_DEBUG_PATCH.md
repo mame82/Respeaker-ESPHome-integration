@@ -13,6 +13,9 @@ Changes relative to ESPHome 2026.12.3:
 * `streaming_model.cpp`: updates those atomics when a new probability is
   written in `perform_streaming_inference()`, clears them when a model is
   disabled/unloaded or its probabilities are reset.
+* `micro_wake_word.h`: adds `get_microphone_source()` so `xvf_debug` can hook
+  the processed 16 kHz mono input stream (with `gain_factor` applied) for
+  wake-word trigger recordings.
 
 Everything else is unchanged. Re-copy this directory from the matching ESPHome
 release when upgrading ESPHome, or upstream the getters to ESPHome and remove
