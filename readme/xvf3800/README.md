@@ -26,6 +26,7 @@ The device gives these entities to Home Assistant:
 | Microphone Mute | switch | Mutes the microphone array in the DSP |
 | Mute-unmute sound | switch | Plays a sound when you mute the microphone |
 | Wake sound | switch | Plays a sound when the wake word starts the pipeline |
+| Ignore wake word while running | switch | Ignore a new wake word while the pipeline is already running; off stops the running pipeline, on keeps it running ("Stop" still stops it) |
 | Beam lock | switch | Locks the microphone beam during one utterance |
 | Alarm on | switch | Turns the alarm clock on |
 | Alarm time | datetime | Sets the alarm time |

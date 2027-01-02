@@ -50,6 +50,18 @@ switch:
     entity_category: config
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
+  # Whether a new wake word is ignored while the voice assistant pipeline is
+  # already running (listening/processing/responding). Off: the new wake word
+  # stops the running pipeline (existing behavior, no new turn). On: the new
+  # wake word is ignored and the running pipeline continues; the internal
+  # "Stop" wake word still stops a running pipeline.
+  - platform: template
+    id: ignore_wake_word_while_running
+    name: Ignore wake word while running
+    icon: "mdi:account-voice-off"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
 
 audio_file:
   - id: factory_reset_initiated_sound
@@ -135,10 +147,20 @@ micro_wake_word:
                     condition:
                       voice_assistant.is_running:
                     then:
-                      - logger.log:
-                          level: INFO
-                          format: "Wake word ignored: stopping the running voice assistant"
-                      - voice_assistant.stop:
+                      - if:
+                          condition:
+                            and:
+                              - switch.is_on: ignore_wake_word_while_running
+                              - lambda: return wake_word != "Stop";
+                          then:
+                            - logger.log:
+                                level: INFO
+                                format: "Wake word ignored: voice assistant is already running"
+                          else:
+                            - logger.log:
+                                level: INFO
+                                format: "Wake word ignored: stopping the running voice assistant"
+                            - voice_assistant.stop:
                     # Stop any other media player announcement
                     else:
                       - if:
